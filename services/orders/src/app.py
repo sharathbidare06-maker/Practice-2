@@ -49,7 +49,7 @@ def orders_snapshot(username=None):
 
 def broadcast_orders():
     for subscriber in list(SUBSCRIBERS):
-        subscriber.put(orders_snapshot(subscriber.username))
+        subscriber.put(orders_snapshot(getattr(subscriber, "username", None)))
 
 
 def reserve_stock(sku, quantity, request_trace):

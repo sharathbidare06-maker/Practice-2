@@ -10,9 +10,28 @@ async function submitAccount(path, form) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Request failed');
   if (path === 'register') {
+    const profileResponse = await fetch('/api/users/register', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(credentials)
+    });
+    if (!profileResponse.ok) {
+      const profileResult = await profileResponse.json();
+      throw new Error(profileResult.error || 'User profile registration failed');
+    }
     message.textContent = 'Account created. You can sign in now.';
     form.reset();
     return;
+  }
+
+  const profileResponse = await fetch('/api/users/verify', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(credentials)
+  });
+  if (profileResponse.ok) {
+    const profile = await profileResponse.json();
+    result.profile = profile;
   }
   localStorage.setItem('microshop-session', JSON.stringify(result));
   window.location.href = result.role === 'admin' ? '/admin.html' : '/';

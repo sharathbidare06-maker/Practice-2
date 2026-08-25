@@ -82,6 +82,99 @@ services:
       timeout: 3s
       retries: 5
 
+  users:
+    build: ./services/users
+    environment:
+      PORT: 8006
+      DB_PATH: /data/users.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - users-data:/data
+    ports:
+      - "8006:8006"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8006/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  cart:
+    build: ./services/cart
+    environment:
+      PORT: 8007
+      DB_PATH: /data/cart.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - cart-data:/data
+    ports:
+      - "8007:8007"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8007/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  notifications:
+    build: ./services/notifications
+    environment:
+      PORT: 8005
+      DB_PATH: /data/notifications.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - notifications-data:/data
+    ports:
+      - "8005:8005"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  search:
+    build: ./services/search
+    environment:
+      PORT: 8010
+      SEARCH_DATA_PATH: /data/search.db
+    volumes:
+      - search-data:/data
+    ports:
+      - "8010:8010"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  reviews:
+    build: ./services/reviews
+    environment:
+      PORT: 8011
+      REVIEWS_DB_PATH: /data/reviews.db
+    volumes:
+      - reviews-data:/data
+    ports:
+      - "8011:8011"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8011/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  recommendations:
+    build: ./services/recommendations
+    environment:
+      PORT: 8012
+      RECOMMENDATIONS_DB_PATH: /data/recommendations.db
+    volumes:
+      - recommendations-data:/data
+    ports:
+      - "8012:8012"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8012/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
   frontend:
     build: ./frontend
     depends_on:
@@ -90,6 +183,18 @@ services:
       orders:
         condition: service_healthy
       auth:
+        condition: service_healthy
+      users:
+        condition: service_healthy
+      cart:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+      search:
+        condition: service_healthy
+      reviews:
+        condition: service_healthy
+      recommendations:
         condition: service_healthy
     ports:
       - "8086:80"
@@ -119,3 +224,9 @@ volumes:
   products-data:
   inventory-data:
   orders-data:
+  users-data:
+  cart-data:
+  notifications-data:
+  search-data:
+  reviews-data:
+  recommendations-data:

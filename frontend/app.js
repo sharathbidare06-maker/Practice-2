@@ -16,6 +16,7 @@ const searchInput = document.querySelector('#search-input');
 const sessionLink = document.querySelector('#session-link');
 const adminMessage = document.querySelector('#admin-message');
 const loginMessage = document.querySelector('#login-message');
+const recommendationsElement = document.querySelector('#recommendations');
 let session = JSON.parse(localStorage.getItem('microshop-session') || 'null');
 
 function authHeaders() {
@@ -31,6 +32,99 @@ let latestStock = {};
 let activeCategory = 'all';
 let cart = JSON.parse(localStorage.getItem('microshop-cart') || '[]');
 let searchTerm = '';
+
+async function hydrateProfileFromUsers() {
+  if (!session) return;
+  try {
+    const response = await fetch('/api/users/profile', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: session.username})
+    });
+    if (response.ok) {
+      const profile = await response.json();
+      session.profile = profile;
+      localStorage.setItem('microshop-session', JSON.stringify(session));
+    }
+  } catch {
+    // ignore profile fetch failure; auth token remains valid for the current app flow
+  }
+}
+
+async function syncCartToService() {
+  if (!session || !cart.length) return;
+  try {
+    const response = await fetch('/api/cart/get', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: session.username})
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    await fetch('/api/cart/clear', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({cart_id: payload.cart_id})
+    });
+    for (const item of cart) {
+      await fetch('/api/cart/add', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          cart_id: payload.cart_id,
+          sku: item.id,
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity
+        })
+      });
+    }
+  } catch {
+    // ignore service sync issues; local cart still works in the browser flow
+  }
+}
+
+async function loadCartFromService() {
+  if (!session) return;
+  try {
+    const response = await fetch('/api/cart/get', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({username: session.username})
+    });
+    if (!response.ok) return;
+    const payload = await response.json();
+    if (!payload.items?.length) return;
+    const merged = [...cart];
+    for (const item of payload.items) {
+      const existing = merged.find(entry => entry.id === item.sku);
+      if (existing) existing.quantity += Number(item.quantity);
+      else merged.push({id: item.sku, name: item.name, price: Number(item.price), quantity: Number(item.quantity)});
+    }
+    cart = merged;
+    saveCart();
+  } catch {
+    // ignore cart-load issues; the local cart remains the fallback state
+  }
+}
+
+async function sendOrderNotification(username, orderId, total) {
+  if (!username) return;
+  try {
+    await fetch('/api/notifications/send', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        username,
+        event_type: 'order_confirmed',
+        subject: 'Order confirmed',
+        message: `Order ${orderId} confirmed for $${total.toFixed(2)}.`
+      })
+    });
+  } catch {
+    // notifications are optional for the storefront experience
+  }
+}
 
 function showMessage(text, kind = '') {
   messageElement.textContent = text;
@@ -96,16 +190,71 @@ function closeCart() {
   cartBackdrop.classList.remove('visible');
 }
 
+async function loadProductReviews(productId) {
+  try {
+    const response = await fetch(`/api/reviews/${encodeURIComponent(productId)}`);
+    if (!response.ok) return {average: 0, count: 0};
+    const reviews = await response.json();
+    if (!reviews.length) return {average: 0, count: 0};
+    const average = reviews.reduce((sum, review) => sum + Number(review.rating), 0) / reviews.length;
+    return {average, count: reviews.length};
+  } catch {
+    return {average: 0, count: 0};
+  }
+}
+
+async function loadRecommendations() {
+  if (!recommendationsElement) return;
+  try {
+    const response = await fetch('/api/recommendations');
+    if (!response.ok) throw new Error('Recommendations unavailable');
+    const items = await response.json();
+    recommendationsElement.replaceChildren(...(items.length ? items.map(item => {
+      const card = document.createElement('article');
+      card.className = 'recommendation-card';
+      card.innerHTML = `
+        <span class="recommendation-tag">${item.category}</span>
+        <h3>${item.name}</h3>
+        <p>Best for high-throughput workstations.</p>
+        <div class="recommendation-meta"><strong>$${Number(item.price).toFixed(2)}</strong><button type="button">View item</button></div>
+      `;
+      card.querySelector('button').addEventListener('click', () => {
+        searchInput.value = item.name;
+        searchTerm = item.name.toLowerCase();
+        void fetch(`/api/search?q=${encodeURIComponent(searchTerm)}`)
+          .then(response => response.ok ? response.json() : Promise.reject())
+          .then(matches => {
+            catalogProducts = matches;
+            renderCatalog();
+          })
+          .catch(() => renderCatalog());
+        document.querySelector('#catalog').scrollIntoView({behavior: 'smooth'});
+      });
+      return card;
+    }) : [Object.assign(document.createElement('p'), {className: 'empty-state', textContent: 'No recommendations available yet.'})]));
+  } catch {
+    recommendationsElement.innerHTML = '<p class="error">Recommendation service unavailable.</p>';
+  }
+}
+
 function productCard(product, stock) {
   const card = document.createElement('article');
   card.className = 'product-card';
   const available = stock[product.id] || 0;
   card.innerHTML = `
-    <div class="product-image ${product.category.toLowerCase().replaceAll(' ', '-')}" role="img" aria-label="${product.name}"><span>${available > 0 ? 'IN STOCK' : 'OUT OF STOCK'}</span></div>
+    <div class="product-image ${product.category.toLowerCase().replaceAll(' ', '-') }" role="img" aria-label="${product.name}"><span>${available > 0 ? 'IN STOCK' : 'OUT OF STOCK'}</span></div>
     <div class="product-top"><span class="category">${product.category}</span><span class="product-id">SKU ${product.id}</span></div>
     <h3>${product.name}</h3>
     <div class="product-bottom"><strong>$${product.price.toFixed(2)}</strong><span>${available} available</span><button type="button" ${available < 1 ? 'disabled' : ''}>Add to order</button></div>`;
   card.querySelector('button').addEventListener('click', () => addToCart(product));
+
+  void loadProductReviews(product.id).then(({average, count}) => {
+    const reviewBadge = document.createElement('div');
+    reviewBadge.className = 'review-badge';
+    reviewBadge.textContent = count ? `★ ${average.toFixed(1)} (${count})` : 'No reviews yet';
+    card.querySelector('.product-bottom').appendChild(reviewBadge);
+  });
+
   return card;
 }
 
@@ -242,12 +391,15 @@ async function checkout() {
       const response = await fetch('/api/orders', {method: 'POST', headers: {...authHeaders(), 'Content-Type': 'application/json'}, body: JSON.stringify({sku: item.id, quantity: item.quantity, amount: item.price * item.quantity, payment_token: paymentTokenElement.value.trim()})});
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `${item.name} is unavailable`);
-      completed.push({orderId: result.order_id, sku: item.id});
+      completed.push({orderId: result.order_id, sku: item.id, total: item.price * item.quantity});
     }
+    await syncCartToService();
     cart = [];
     saveCart();
     cartMessageElement.textContent = `${completed.length} order${completed.length === 1 ? '' : 's'} confirmed.`;
     showMessage(`Order confirmed: ${completed.map(order => order.orderId).join(', ')}`, 'success');
+    const total = completed.reduce((sum, order) => sum + order.total, 0);
+    await sendOrderNotification(session?.username, completed[0]?.orderId, total);
     await Promise.all([loadProducts(), loadOrders()]);
   } catch (error) {
     cartMessageElement.textContent = error.message;
@@ -259,9 +411,9 @@ async function checkout() {
   }
 }
 
-await Promise.allSettled([loadProducts(), loadAdminProducts(), loadOrders()]);
+await Promise.allSettled([loadProducts(), loadAdminProducts(), loadOrders(), loadRecommendations()]);
 setInterval(async () => {
-  await Promise.allSettled([loadProducts(), loadAdminProducts(), loadOrders()]);
+  await Promise.allSettled([loadProducts(), loadAdminProducts(), loadOrders(), loadRecommendations()]);
 }, 5000);
 
 document.querySelector('#login-form')?.addEventListener('submit', async event => {
@@ -273,6 +425,8 @@ document.querySelector('#login-form')?.addEventListener('submit', async event =>
   session = result;
   localStorage.setItem('microshop-session', JSON.stringify(session));
   loginMessage.textContent = `Signed in as ${session.username} (${session.role})`;
+  await hydrateProfileFromUsers();
+  await loadCartFromService();
   updateSessionUi();
   void loadAdminProducts();
 });
@@ -288,15 +442,40 @@ sessionLink?.addEventListener('click', event => {
 
 updateSessionUi();
 renderCart();
-searchForm.addEventListener('submit', event => {
+searchForm.addEventListener('submit', async event => {
   event.preventDefault();
   searchTerm = searchInput.value.trim().toLowerCase();
-  renderCatalog();
+  if (!searchTerm) {
+    renderCatalog();
+    document.querySelector('#catalog').scrollIntoView({behavior: 'smooth'});
+    return;
+  }
+
+  try {
+    const response = await fetch(`/api/search?q=${encodeURIComponent(searchTerm)}`);
+    if (!response.ok) throw new Error('Search unavailable');
+    const matches = await response.json();
+    catalogProducts = matches;
+    renderCatalog();
+  } catch {
+    showMessage('Search service unavailable; showing the local catalog instead.', 'error');
+    renderCatalog();
+  }
   document.querySelector('#catalog').scrollIntoView({behavior: 'smooth'});
 });
 searchInput.addEventListener('input', () => {
   searchTerm = searchInput.value.trim().toLowerCase();
-  renderCatalog();
+  if (!searchTerm) {
+    renderCatalog();
+    return;
+  }
+  void fetch(`/api/search?q=${encodeURIComponent(searchTerm)}`)
+    .then(response => response.ok ? response.json() : Promise.reject())
+    .then(matches => {
+      catalogProducts = matches;
+      renderCatalog();
+    })
+    .catch(() => renderCatalog());
 });
 cartButton.addEventListener('click', () => cartDrawer.classList.contains('open') ? closeCart() : openCart());
 document.querySelector('.cart-close').addEventListener('click', closeCart);
