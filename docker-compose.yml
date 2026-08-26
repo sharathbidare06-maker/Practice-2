@@ -1,0 +1,232 @@
+services:
+  auth:
+    build: ./services/auth
+    environment:
+      PORT: 8003
+      AUTH_SECRET: microshop-local-secret
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8003/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  products:
+    build: ./services/products
+    environment:
+      PORT: 8002
+      DB_PATH: /data/products.db
+      ZIPKIN_URL: http://zipkin:9411
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - products-data:/data
+    ports:
+      - "8002:8002"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  inventory:
+    build: ./services/inventory
+    environment:
+      PORT: 8001
+      DB_PATH: /data/inventory.db
+      ZIPKIN_URL: http://zipkin:9411
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - inventory-data:/data
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  orders:
+    build: ./services/orders
+    environment:
+      PORT: 8000
+      INVENTORY_URL: http://inventory:8001
+      PAYMENT_URL: http://payments:8004
+      DB_PATH: /data/orders.db
+      ZIPKIN_URL: http://zipkin:9411
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - orders-data:/data
+    depends_on:
+      inventory:
+        condition: service_healthy
+      payments:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  payments:
+    build: ./services/payments
+    environment:
+      PORT: 8004
+    ports:
+      - "8004:8004"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8004/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  users:
+    build: ./services/users
+    environment:
+      PORT: 8006
+      DB_PATH: /data/users.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - users-data:/data
+    ports:
+      - "8006:8006"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8006/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  cart:
+    build: ./services/cart
+    environment:
+      PORT: 8007
+      DB_PATH: /data/cart.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - cart-data:/data
+    ports:
+      - "8007:8007"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8007/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  notifications:
+    build: ./services/notifications
+    environment:
+      PORT: 8005
+      DB_PATH: /data/notifications.db
+      AUTH_SECRET: microshop-local-secret
+    volumes:
+      - notifications-data:/data
+    ports:
+      - "8005:8005"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8005/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  search:
+    build: ./services/search
+    environment:
+      PORT: 8010
+      SEARCH_DATA_PATH: /data/search.db
+    volumes:
+      - search-data:/data
+    ports:
+      - "8010:8010"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8010/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  reviews:
+    build: ./services/reviews
+    environment:
+      PORT: 8011
+      REVIEWS_DB_PATH: /data/reviews.db
+    volumes:
+      - reviews-data:/data
+    ports:
+      - "8011:8011"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8011/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  recommendations:
+    build: ./services/recommendations
+    environment:
+      PORT: 8012
+      RECOMMENDATIONS_DB_PATH: /data/recommendations.db
+    volumes:
+      - recommendations-data:/data
+    ports:
+      - "8012:8012"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8012/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  frontend:
+    build: ./frontend
+    depends_on:
+      products:
+        condition: service_healthy
+      orders:
+        condition: service_healthy
+      auth:
+        condition: service_healthy
+      users:
+        condition: service_healthy
+      cart:
+        condition: service_healthy
+      notifications:
+        condition: service_healthy
+      search:
+        condition: service_healthy
+      reviews:
+        condition: service_healthy
+      recommendations:
+        condition: service_healthy
+    ports:
+      - "8086:80"
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./ops/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    ports:
+      - "3002:3000"
+    depends_on:
+      - prometheus
+    volumes:
+      - ./ops/monitoring/grafana-datasource.yml:/etc/grafana/provisioning/datasources/datasource.yml:ro
+      - ./ops/monitoring/grafana-dashboard.yml:/etc/grafana/provisioning/dashboards/dashboard.yml:ro
+      - ./ops/monitoring/microshop-dashboard.json:/var/lib/grafana/dashboards/microshop.json:ro
+
+  zipkin:
+    image: openzipkin/zipkin:3
+
+volumes:
+  products-data:
+  inventory-data:
+  orders-data:
+  users-data:
+  cart-data:
+  notifications-data:
+  search-data:
+  reviews-data:
+  recommendations-data:
